@@ -1,0 +1,21 @@
+# Python caches and local tooling
+__pycache__/
+*.py[cod]
+.uv-cache/
+/MozcWinUI/.tools/
+
+# Build, publish, and test output
+[Bb]in/
+[Oo]bj/
+/MozcWinUI/publish-*/
+/dist/
+/candidate-test*/
+/captures/
+*.log
+*.binlog
+
+# Local IDE settings
+.vs/
+.idea/
+*.user
+*.suo
