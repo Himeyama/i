@@ -1,0 +1,54 @@
+<UserControl
+    x:Class="MozcWinUI.CandidatePanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    FontFamily="Noto Sans JP">
+    <UserControl.Resources>
+        <Style x:Key="CandidateButtonStyle" TargetType="Button">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="MinHeight" Value="32" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style x:Key="SelectedCandidateButtonStyle" TargetType="Button" BasedOn="{StaticResource CandidateButtonStyle}">
+            <Setter Property="Background" Value="{ThemeResource SubtleFillColorSecondaryBrush}" />
+        </Style>
+        <Style x:Key="CandidateMarkerStyle" TargetType="Border">
+            <Setter Property="Background" Value="{ThemeResource AccentFillColorDefaultBrush}" />
+        </Style>
+        <Style x:Key="CandidateDescriptionStyle" TargetType="TextBlock">
+            <Setter Property="Foreground" Value="{ThemeResource TextFillColorSecondaryBrush}" />
+        </Style>
+    </UserControl.Resources>
+    <Border Padding="4" CornerRadius="10"
+            Background="Transparent"
+            BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}"
+            BorderThickness="0.5">
+        <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <Border x:Name="MarkerStyleSource" Visibility="Collapsed" Style="{StaticResource CandidateMarkerStyle}" />
+            <TextBlock x:Name="DescriptionStyleSource" Visibility="Collapsed" Style="{StaticResource CandidateDescriptionStyle}" />
+            <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="Rows" Spacing="1" />
+            </ScrollViewer>
+            <Border x:Name="Footer" Grid.Row="1" Visibility="Collapsed" BorderThickness="0,1,0,0"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="10,5">
+                <TextBlock x:Name="PageText" HorizontalAlignment="Right"
+                           Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Style="{ThemeResource CaptionTextBlockStyle}" />
+            </Border>
+            <Border x:Name="Usage" Grid.Row="2" Visibility="Collapsed" Height="120" BorderThickness="0,1,0,0"
+                    BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" Padding="10,6">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Spacing="4">
+                        <TextBlock x:Name="UsageTitle" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock x:Name="UsageDescription" TextWrapping="Wrap" />
+                    </StackPanel>
+                </ScrollViewer>
+            </Border>
+        </Grid>
+    </Border>
+</UserControl>

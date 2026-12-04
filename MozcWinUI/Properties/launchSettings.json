@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "MozcWinUI (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "MozcWinUI (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

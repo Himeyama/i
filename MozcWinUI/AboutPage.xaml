@@ -1,0 +1,11 @@
+<Page x:Class="MozcWinUI.AboutPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="32" Spacing="16">
+            <TextBlock Text="Mozc について" Style="{ThemeResource TitleTextBlockStyle}" />
+            <TextBlock x:Name="VersionText" />
+            <TextBlock Text="Mozc は日本語入力システムです。" TextWrapping="Wrap" />
+            <HyperlinkButton Content="プロジェクトとヘルプ" NavigateUri="https://github.com/himeyama/i" />
+            <HyperlinkButton Content="Mozc のライセンス" NavigateUri="https://github.com/google/mozc/blob/master/LICENSE" />
+        </StackPanel>
+    </ScrollViewer>
+</Page>

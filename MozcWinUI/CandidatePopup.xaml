@@ -1,0 +1,8 @@
+<Window
+    x:Class="MozcWinUI.CandidatePopup"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:MozcWinUI"
+    Title="Mozc WinUI Candidate Host">
+    <local:CandidatePanel x:Name="Panel" />
+</Window>

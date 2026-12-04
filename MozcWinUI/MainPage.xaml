@@ -1,0 +1,28 @@
+<Page x:Class="MozcWinUI.MainPage" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Grid Margin="24,12,24,16" RowSpacing="16">
+        <Grid.RowDefinitions><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <ScrollViewer x:Name="SettingsPanel" IsEnabled="False" VerticalScrollBarVisibility="Auto">
+            <StackPanel Spacing="14">
+                <ComboBox x:Name="Backdrop" Header="ウィンドウの背景" AutomationProperties.Name="ウィンドウの背景" HorizontalAlignment="Stretch" SelectionChanged="Backdrop_SelectionChanged">
+                    <ComboBoxItem Content="Mica"/><ComboBoxItem Content="アクリル"/>
+                </ComboBox>
+                <ComboBox x:Name="Preedit" Header="入力方式" AutomationProperties.Name="入力方式" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="ローマ字入力"/><ComboBoxItem Content="かな入力"/>
+                </ComboBox>
+                <ComboBox x:Name="Punctuation" Header="句読点" AutomationProperties.Name="句読点" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="、。"/><ComboBoxItem Content="，．"/><ComboBoxItem Content="、．"/><ComboBoxItem Content="，。"/>
+                </ComboBox>
+                <ComboBox x:Name="History" Header="学習" AutomationProperties.Name="学習" HorizontalAlignment="Stretch">
+                    <ComboBoxItem Content="学習する"/><ComboBoxItem Content="保存済みの履歴を使う"/><ComboBoxItem Content="履歴を使わない"/>
+                </ComboBox>
+                <CheckBox x:Name="HistorySuggest" Content="入力履歴から予測候補を表示" AutomationProperties.Name="入力履歴から予測候補を表示"/>
+                <CheckBox x:Name="DictionarySuggest" Content="辞書から予測候補を表示" AutomationProperties.Name="辞書から予測候補を表示"/>
+                <CheckBox x:Name="RealtimeConversion" Content="リアルタイム変換" AutomationProperties.Name="リアルタイム変換"/>
+                <CheckBox x:Name="ModeIndicator" Content="入力モードの切り替え時に表示" AutomationProperties.Name="入力モードの切り替え時に表示"/>
+            </StackPanel>
+        </ScrollViewer>
+        <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+            <Button x:Name="AdvancedButton" Content="詳細設定" Click="Advanced_Click" AutomationProperties.Name="詳細設定"/>
+        </StackPanel>
+    </Grid>
+</Page>
