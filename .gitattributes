@@ -1,0 +1,2 @@
+# Patches must retain their original line endings for git apply on Windows.
+*.patch -text
