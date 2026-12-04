@@ -1,0 +1,1391 @@
+diff --git a/.gitignore b/.gitignore
+index d41e2dd..378690a 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -27,6 +27,14 @@ MODULE.bazel.lock
+ /src/third_party/wix/
+ /src/third_party_cache/
+ 
++# Locally generated Windows build inputs and logs.
++/bazelisk.exe
++/src/*-build.log
++/src/package-build-final.log
++/src/winui-package-final.log
++/src/bazel-configure.log
++/src/win32/installer/winui_payload.zip
++
+ # third_party dirs for internal use.
+ /src/third_party/google_updater/
+ 
+diff --git a/src/composer/BUILD.bazel b/src/composer/BUILD.bazel
+index 1db2b77..905af89 100644
+--- a/src/composer/BUILD.bazel
++++ b/src/composer/BUILD.bazel
+@@ -209,6 +209,7 @@ mozc_cc_library(
+     visibility = [
+         "//client:__pkg__",
+         "//gui/config_dialog:__pkg__",
++        "//gui/winui_bridge:__pkg__",
+         "//session:__pkg__",
+         "//unix/emacs:__pkg__",
+     ],
+diff --git a/src/dictionary/BUILD.bazel b/src/dictionary/BUILD.bazel
+index f186116..c26c3e9 100644
+--- a/src/dictionary/BUILD.bazel
++++ b/src/dictionary/BUILD.bazel
+@@ -320,6 +320,7 @@ mozc_cc_library(
+         "//gui/base:__pkg__",
+         "//gui/dictionary_tool:__pkg__",
+         "//gui/word_register_dialog:__pkg__",
++        "//gui/winui_bridge:__pkg__",
+     ],
+     deps = [
+         "//base:config_file_stream",
+diff --git a/src/gui/tool/mozc_tool_libmain.cc b/src/gui/tool/mozc_tool_libmain.cc
+index 200ef72..8867b0d 100644
+--- a/src/gui/tool/mozc_tool_libmain.cc
++++ b/src/gui/tool/mozc_tool_libmain.cc
+@@ -54,6 +54,30 @@
+ #include <windows.h>
+ 
+ #include "gui/base/win_util.h"
++
++namespace {
++// The legacy settings dialog remains available if the WinUI application is
++// not installed or fails to start.
++bool LaunchWinUiSettings(const wchar_t* mode = L"") {
++  wchar_t module_path[32768];
++  const DWORD length = GetModuleFileNameW(nullptr, module_path, 32768);
++  if (length == 0 || length >= 32768) return false;
++  std::wstring path(module_path, length);
++  const size_t separator = path.find_last_of(L"\\/");
++  if (separator == std::wstring::npos) return false;
++  path.resize(separator + 1);
++  path += L"WinUI\\MozcWinUI.exe";
++  STARTUPINFOW startup = {};
++  startup.cb = sizeof(startup);
++  PROCESS_INFORMATION process = {};
++  std::wstring arguments = L"\"" + path + L"\" " + mode;
++  if (!CreateProcessW(path.c_str(), arguments.data(), nullptr, nullptr, FALSE, 0,
++                      nullptr, nullptr, &startup, &process)) return false;
++  CloseHandle(process.hThread);
++  CloseHandle(process.hProcess);
++  return true;
++}
++}  // namespace
+ #endif  // _WIN32
+ 
+ ABSL_FLAG(std::string, mode, "about_dialog", "mozc_tool mode");
+@@ -138,14 +162,30 @@ int RunMozcTool(int argc, char *argv[]) {
+ #endif  // _WIN32
+ 
+   if (absl::GetFlag(FLAGS_mode) == "config_dialog") {
++#ifdef _WIN32
++    if (LaunchWinUiSettings()) return 0;
++#endif
+     return RunConfigDialog(argc, argv);
++#ifdef _WIN32
++  } else if (absl::GetFlag(FLAGS_mode) == "config_dialog_legacy") {
++    return RunConfigDialog(argc, argv);
++#endif
+   } else if (absl::GetFlag(FLAGS_mode) == "dictionary_tool") {
++#ifdef _WIN32
++    if (LaunchWinUiSettings(L"--dictionary")) return 0;
++#endif
+     return RunDictionaryTool(argc, argv);
+   } else if (absl::GetFlag(FLAGS_mode) == "word_register_dialog") {
++#ifdef _WIN32
++    if (LaunchWinUiSettings(L"--register")) return 0;
++#endif
+     return RunWordRegisterDialog(argc, argv);
+   } else if (absl::GetFlag(FLAGS_mode) == "error_message_dialog") {
+     return RunErrorMessageDialog(argc, argv);
+   } else if (absl::GetFlag(FLAGS_mode) == "about_dialog") {
++#ifdef _WIN32
++    if (LaunchWinUiSettings(L"--about")) return 0;
++#endif
+     return RunAboutDialog(argc, argv);
+ #ifdef _WIN32
+   } else if (absl::GetFlag(FLAGS_mode) == "post_install_dialog") {
+diff --git a/src/renderer/win32/BUILD.bazel b/src/renderer/win32/BUILD.bazel
+index f56f256..65da28f 100644
+--- a/src/renderer/win32/BUILD.bazel
++++ b/src/renderer/win32/BUILD.bazel
+@@ -249,8 +249,8 @@ mozc_cc_library(
+ 
+ mozc_cc_library(
+     name = "window_manager",
+-    srcs = ["window_manager.cc"],
+-    hdrs = ["window_manager.h"],
++    srcs = ["window_manager.cc", "winui_candidate_host.cc"],
++    hdrs = ["window_manager.h", "winui_candidate_host.h"],
+     tags = MOZC_TAGS.WIN_ONLY,
+     target_compatible_with = ["@platforms//os:windows"],
+     deps = [
+@@ -278,6 +278,29 @@ mozc_cc_library(
+     target_compatible_with = ["@platforms//os:windows"],
+ )
+ 
++mozc_cc_binary(
++    name = "winui_candidate_host_smoke",
++    srcs = ["winui_candidate_host.cc", "winui_candidate_host.h", "winui_candidate_host_smoke.cc"],
++    tags = MOZC_TAGS.WIN_ONLY,
++    target_compatible_with = ["@platforms//os:windows"],
++    deps = ["//protocol:candidate_window_cc_proto", "//bazel/win32:user32"],
++)
++
++mozc_cc_binary(
++    name = "winui_window_manager_smoke",
++    srcs = ["winui_window_manager_smoke.cc"],
++    tags = MOZC_TAGS.WIN_ONLY,
++    target_compatible_with = ["@platforms//os:windows"],
++    deps = [
++        ":text_renderer",
++        ":window_manager",
++        "//base/win32:scoped_com",
++        "//bazel/win32:user32",
++        "//protocol:commands_cc_proto",
++        "//protocol:renderer_cc_proto",
++    ],
++)
++
+ mozc_cc_library(
+     name = "win32_image_util",
+     srcs = ["win32_image_util.cc"],
+diff --git a/src/renderer/win32/window_manager.cc b/src/renderer/win32/window_manager.cc
+index 16d1e95..2e6f470 100644
+--- a/src/renderer/win32/window_manager.cc
++++ b/src/renderer/win32/window_manager.cc
+@@ -67,6 +67,8 @@ WindowManager::WindowManager(TextRenderer* text_renderer)
+       indicator_window_(std::make_unique<IndicatorWindow>()),
+       infolist_window_(std::make_unique<InfolistWindow>(text_renderer)),
+       layout_manager_(std::make_unique<LayoutManager>()),
++      winui_candidate_host_(std::make_unique<WinUiCandidateHost>()),
++      winui_cascading_host_(std::make_unique<WinUiCandidateHost>()),
+       send_command_interface_(nullptr),
+       last_position_(kInvalidMousePosition),
+       candidates_finger_print_(0),
+@@ -86,9 +88,13 @@ void WindowManager::Initialize() {
+   indicator_window_->Initialize();
+   infolist_window_->Create(nullptr);
+   infolist_window_->ShowWindow(SW_HIDE);
++  winui_candidate_host_->Start();
++  winui_cascading_host_->Start();
+ }
+ 
+ void WindowManager::AsyncHideAllWindows() {
++  winui_candidate_host_->AsyncHide();
++  winui_cascading_host_->AsyncHide();
+   cascading_window_->ShowWindowAsync(SW_HIDE);
+   main_window_->ShowWindowAsync(SW_HIDE);
+   infolist_window_->ShowWindowAsync(SW_HIDE);
+@@ -114,6 +120,8 @@ void WindowManager::DestroyAllWindows() {
+ }
+ 
+ void WindowManager::HideAllWindows() {
++  winui_candidate_host_->Hide();
++  winui_cascading_host_->Hide();
+   main_window_->ShowWindow(SW_HIDE);
+   cascading_window_->ShowWindow(SW_HIDE);
+   indicator_window_->Hide();
+@@ -125,6 +133,14 @@ void WindowManager::HideAllWindows() {
+ //   and candidate windows.
+ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
+   typedef mozc::commands::RendererCommand::ApplicationInfo ApplicationInfo;
++  bool using_winui = false;
++  bool using_winui_cascade = false;
++  struct HideUnlessShown {
++    WinUiCandidateHost* host;
++    bool* shown;
++    ~HideUnlessShown() { if (!*shown) host->Hide(); }
++  } hide_unless_shown{winui_candidate_host_.get(), &using_winui};
++  HideUnlessShown hide_cascade_unless_shown{winui_cascading_host_.get(), &using_winui_cascade};
+ 
+   // Hide all UI elements if |command.visible()| is false.
+   if (!command.visible()) {
+@@ -292,9 +308,83 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
+   }
+ 
+   const DWORD set_windows_pos_flags = SWP_NOACTIVATE | SWP_SHOWWINDOW;
+-  main_window_->SetWindowPos(HWND_TOPMOST, main_window_rect.Left(),
+-                             main_window_rect.Top(), main_window_rect.Width(),
+-                             main_window_rect.Height(), set_windows_pos_flags);
++  bool has_details = false;
++  if (candidate_window.has_focused_index()) {
++    for (const auto& item : candidate_window.candidate()) {
++      if (item.index() != candidate_window.focused_index() || !item.has_information_id()) continue;
++      for (const auto& info : candidate_window.usages().information()) {
++        if (info.id() == item.information_id()) { has_details = true; break; }
++      }
++    }
++  }
++  const bool has_cascade = candidate_window.has_sub_candidate_window() &&
++      candidate_window.sub_candidate_window().display_type() == commands::CASCADE &&
++      candidate_window.sub_candidate_window().candidate_size() > 0;
++  const bool unsupported_subwindow = candidate_window.has_sub_candidate_window() && !has_cascade;
++  const bool vertical = LayoutManager::GetWritingDirection(app_info) ==
++                        LayoutManager::VERTICAL_WRITING;
++  const bool supported_count = candidate_window.candidate_size() <= 100 &&
++      (!has_cascade || candidate_window.sub_candidate_window().candidate_size() <= 100);
++  if (!unsupported_subwindow && supported_count && !vertical &&
++      working_area.Width() > 0 && working_area.Height() > 0) {
++    const int width = std::min(working_area.Width(),
++        std::clamp(main_window_rect.Width(), MulDiv(220, target_dpi, 96), MulDiv(400, target_dpi, 96)));
++    const int footer = candidate_window.has_focused_index() &&
++        candidate_window.size() > candidate_window.candidate_size() ? 28 : 0;
++    const int height = std::min(working_area.Height(),
++        MulDiv(12 + 33 * candidate_window.candidate_size() + footer + (has_details ? 120 : 0), target_dpi, 96));
++    const CRect excluded(candidate_layout.exclude_region());
++    const Rect preedit(excluded.left, excluded.top, excluded.Width(), excluded.Height());
++    Point anchor = target_point;
++    anchor.y = preedit.Bottom();
++    const Rect winui_rect =
++        WindowUtil::GetWindowRectForMainWindowFromTargetPointAndPreedit(
++            anchor, preedit, Size(width, height), Point(MulDiv(42, target_dpi, 96), 0),
++            working_area, false);
++    const int left = winui_rect.Left();
++    const int top = winui_rect.Top();
++    const RECT bounds{left, top, left + width, top + height};
++    using_winui = winui_candidate_host_->Show(candidate_window,
++        app_info.receiver_handle(), bounds, main_window_->m_hWnd);
++    if (using_winui && has_cascade) {
++      const commands::CandidateWindow& sub = candidate_window.sub_candidate_window();
++      cascading_window_->UpdateLayout(sub);
++      const int sub_width = std::min(working_area.Width(),
++          std::clamp(cascading_window_->GetLayoutSize().width, MulDiv(220, target_dpi, 96), MulDiv(400, target_dpi, 96)));
++      const int sub_footer = sub.has_focused_index() && sub.size() > sub.candidate_size() ? 28 : 0;
++      const int sub_height = std::min(working_area.Height(),
++          MulDiv(12 + 33 * sub.candidate_size() + sub_footer, target_dpi, 96));
++      const int gap = MulDiv(4, target_dpi, 96);
++      int sub_left = left + width + gap;
++      if (sub_left + sub_width > working_area.Right()) sub_left = left - sub_width - gap;
++      if (sub_left >= working_area.Left() && sub_left + sub_width <= working_area.Right()) {
++        int selected_row = 0;
++        if (candidate_window.has_focused_index() || sub.has_position()) {
++          const uint32_t parent_index = candidate_window.has_focused_index()
++              ? candidate_window.focused_index() : sub.position();
++          for (int i = 0; i < candidate_window.candidate_size(); ++i) {
++            if (candidate_window.candidate(i).index() == parent_index) {
++              selected_row = i;
++              break;
++            }
++          }
++        }
++        const int sub_top = std::clamp(top + MulDiv(4 + 33 * selected_row, target_dpi, 96),
++                                       working_area.Top(), working_area.Bottom() - sub_height);
++        const RECT sub_bounds{sub_left, sub_top, sub_left + sub_width, sub_top + sub_height};
++        using_winui_cascade = winui_cascading_host_->Show(sub, app_info.receiver_handle(),
++                                                          sub_bounds, cascading_window_->m_hWnd);
++      }
++      if (!using_winui_cascade) using_winui = false;
++    }
++  }
++  if (using_winui) {
++    main_window_->ShowWindow(SW_HIDE);
++  } else {
++    main_window_->SetWindowPos(HWND_TOPMOST, main_window_rect.Left(),
++                               main_window_rect.Top(), main_window_rect.Width(),
++                               main_window_rect.Height(), set_windows_pos_flags);
++  }
+   // This trick ensures that the window is certainly shown as 'inactivated'
+   // in terms of visual effect on DWM-enabled desktop.
+   main_window_->SendMessageW(WM_NCACTIVATE, FALSE);
+@@ -315,7 +405,7 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
+     infolist_visible = true;
+   }
+ 
+-  if (infolist_visible && !cascading_visible) {
++  if (infolist_visible && !cascading_visible && !using_winui) {
+     if (candidate_changed) {
+       infolist_window_->UpdateLayout(candidate_window);
+       infolist_window_->Invalidate();
+@@ -352,7 +442,7 @@ void WindowManager::UpdateLayout(const commands::RendererCommand& command) {
+     infolist_window_->DelayHide(0);
+   }
+ 
+-  if (cascading_visible) {
++  if (cascading_visible && !using_winui_cascade) {
+     const commands::CandidateWindow& sub_candidate_window =
+         candidate_window.sub_candidate_window();
+ 
+diff --git a/src/renderer/win32/window_manager.h b/src/renderer/win32/window_manager.h
+index de26d3e..7300abd 100644
+--- a/src/renderer/win32/window_manager.h
++++ b/src/renderer/win32/window_manager.h
+@@ -41,6 +41,7 @@
+ #include "renderer/win32/infolist_window.h"
+ #include "renderer/win32/text_renderer.h"
+ #include "renderer/win32/win32_renderer_util.h"
++#include "renderer/win32/winui_candidate_host.h"
+ 
+ namespace mozc {
+ namespace renderer {
+@@ -72,6 +73,8 @@ class WindowManager {
+   std::unique_ptr<IndicatorWindow> indicator_window_;
+   std::unique_ptr<InfolistWindow> infolist_window_;
+   std::unique_ptr<LayoutManager> layout_manager_;
++  std::unique_ptr<WinUiCandidateHost> winui_candidate_host_;
++  std::unique_ptr<WinUiCandidateHost> winui_cascading_host_;
+   client::SendCommandInterface* send_command_interface_;
+   POINT last_position_;
+   int candidates_finger_print_;
+diff --git a/src/session/BUILD.bazel b/src/session/BUILD.bazel
+index 0c06386..0b20b99 100644
+--- a/src/session/BUILD.bazel
++++ b/src/session/BUILD.bazel
+@@ -622,7 +622,7 @@ mozc_cc_library(
+     name = "keymap",
+     srcs = ["keymap.cc"],
+     hdrs = ["keymap.h"],
+-    visibility = ["//gui/config_dialog:__pkg__"],
++    visibility = ["//gui/config_dialog:__pkg__", "//gui/winui_bridge:__pkg__"],
+     deps = [
+         "//base:config_file_stream",
+         "//base:file_stream",
+diff --git a/src/session/session.cc b/src/session/session.cc
+index 4ebf4b2..f449dea 100644
+--- a/src/session/session.cc
++++ b/src/session/session.cc
+@@ -1515,6 +1515,26 @@ bool Session::InsertCharacter(commands::Command* command) {
+ 
+   command->mutable_output()->set_consumed(true);
+ 
++  // The WinUI candidate window numbers the visible suggestions from 1.
++  // Commit the corresponding suggestion before treating the key as text.
++  if (context_->state() == ImeContext::COMPOSITION &&
++      context_->GetRequest().special_romanji_table() == commands::Request::DEFAULT_TABLE &&
++      key.input_style() == commands::KeyEvent::FOLLOW_MODE &&
++      key.modifier_keys_size() == 0 && key.key_code() >= '1' && key.key_code() <= '9' &&
++      context_->converter().IsActive()) {
++    commands::Output candidates;
++    context_->converter().FillOutput(context_->composer(), &candidates);
++    const int index = key.key_code() - '1';
++    if (candidates.has_candidate_window() &&
++        !candidates.candidate_window().has_focused_index() &&
++        index < candidates.candidate_window().candidate_size() &&
++        candidates.candidate_window().candidate(index).has_id()) {
++      command->mutable_input()->mutable_command()->set_id(
++          candidates.candidate_window().candidate(index).id());
++      return CommitCandidate(command);
++    }
++  }
++
+   // Handle shortcut keys selecting a candidate from a list.
+   if (MaybeSelectCandidate(command)) {
+     Output(command);
+diff --git a/src/session/session_test.cc b/src/session/session_test.cc
+index 0e0e39b..0c261fb 100644
+--- a/src/session/session_test.cc
++++ b/src/session/session_test.cc
+@@ -7808,6 +7808,32 @@ TEST_F(SessionTest, CommitCandidateAt3rdOf3Segments) {
+   EXPECT_RESULT("猫のしっぽを抜いた", command);
+ }
+ 
++TEST_F(SessionTest, NumberCommitsVisibleSuggestion) {
++  MockEngine engine;
++  std::shared_ptr<MockConverter> converter = CreateEngineConverterMock(&engine);
++  Session session(engine);
++  InitSessionToPrecomposition(&session);
++  Segments segments;
++  Segment* segment = segments.add_segment();
++  segment->set_key("mo");
++  AddCandidate("mo", "MOCHA", segment);
++  AddCandidate("mo", "MOZUKU", segment);
++  EXPECT_CALL(*converter, StartPrediction(_, _))
++      .WillRepeatedly(DoAll(SetArgPointee<1>(segments), Return(true)));
++  commands::Command command;
++  SendKey("m", &session, &command);
++  SendKey("o", &session, &command);
++  ASSERT_TRUE(command.output().has_candidate_window());
++  ASSERT_EQ(command.output().candidate_window().candidate_size(), 2);
++  EXPECT_CALL(*converter, CommitSegmentValue(_, _, _))
++      .WillOnce(DoAll(SetArgPointee<0>(segments), Return(true)));
++  EXPECT_CALL(*converter, FinishConversion(_, _))
++      .WillOnce(SetArgPointee<1>(Segments()));
++  SendKey("2", &session, &command);
++  EXPECT_TRUE(command.output().consumed());
++  EXPECT_RESULT("MOZUKU", command);
++}
++
+ TEST_F(SessionTest, CommitCandidateSuggestion) {
+   MockEngine engine;
+   std::shared_ptr<MockConverter> converter = CreateEngineConverterMock(&engine);
+diff --git a/src/win32/installer/BUILD.bazel b/src/win32/installer/BUILD.bazel
+index 1c31b51..4c6b539 100644
+--- a/src/win32/installer/BUILD.bazel
++++ b/src/win32/installer/BUILD.bazel
+@@ -81,6 +81,8 @@ selects.config_setting_group(
+ genrule(
+     name = "installer",
+     srcs = [
++        "winui_payload.zip",
++        "//gui/winui_bridge:mozc_winui_bridge",
+         "//gui/tool:mozc_tool_win",
+         "//renderer/win32:win32_renderer_main",
+         "//server:mozc_server_win",
+@@ -108,6 +110,8 @@ genrule(
+         "--output=$@",
+         "--version_file=$(location //base:mozc_version_txt)",
+         "--mozc_tool=$(location //gui/tool:mozc_tool_win)",
++        "--winui_payload=$(location :winui_payload.zip)",
++        "--winui_bridge=$(location //gui/winui_bridge:mozc_winui_bridge)",
+         "--mozc_renderer=$(location //renderer/win32:win32_renderer_main)",
+         "--mozc_server=$(location //server:mozc_server_win)",
+         "--mozc_broker=$(location //win32/broker:mozc_broker_main)",
+diff --git a/src/win32/installer/build_installer.py b/src/win32/installer/build_installer.py
+index 4bccad8..e40e2f4 100644
+--- a/src/win32/installer/build_installer.py
++++ b/src/win32/installer/build_installer.py
+@@ -31,9 +31,13 @@
+ """Runs wix.exe to build the installer."""
+ 
+ import argparse
++import hashlib
+ import os
+ import pathlib
+ import subprocess
++import tempfile
++import zipfile
++from xml.sax.saxutils import quoteattr
+ 
+ from build_tools import mozc_version
+ from build_tools import vs_util
+@@ -173,7 +177,50 @@ def run_wix4(args) -> None:
+     ]
+     if args.enable_win_universal_installer:
+       commands += ['-define', 'MozcUniversalInstaller=Yes']
+-  exec_command(commands, cwd=os.getcwd())
++  # The payload archive is produced by the WinUI publish step. Extract it to
++  # a temporary directory so WiX can include individual files and remove them
++  # correctly during uninstall.
++  with tempfile.TemporaryDirectory(prefix='mozc-winui-') as temp_dir:
++    payload_dir = pathlib.Path(temp_dir) / 'WinUI'
++    payload_dir.mkdir()
++    with zipfile.ZipFile(args.winui_payload) as archive:
++      for member in archive.infolist():
++        target = (payload_dir / member.filename).resolve()
++        if not target.is_relative_to(payload_dir.resolve()):
++          raise ValueError('Invalid WinUI payload path')
++      archive.extractall(payload_dir)
++    import shutil
++    shutil.copy2(args.winui_bridge, payload_dir / 'mozc_winui_bridge.exe')
++
++    refs = []
++    def directory_xml(directory):
++      lines = []
++      for child in sorted(directory.iterdir()):
++        relative = child.relative_to(payload_dir).as_posix()
++        key = hashlib.sha256(relative.encode('utf-8')).hexdigest()[:24]
++        if child.is_dir():
++          lines.append(f'<Directory Id="wd_{key}" Name={quoteattr(child.name)}>')
++          lines.extend(directory_xml(child))
++          lines.append('</Directory>')
++        elif child.is_file():
++          component = f'wc_{key}'
++          refs.append(f'<ComponentRef Id="{component}" />')
++          lines.append(f'<Component Id="{component}"><File Source={quoteattr(str(child))} KeyPath="yes" /></Component>')
++      return lines
++    entries = directory_xml(payload_dir)
++    wxs = pathlib.Path(args.wxs_path).read_text(encoding='utf-8')
++    directory_marker = '<Directory Id="MozcDir" Name="Mozc">'
++    feature_marker = '<Feature Id="MozcInstall" Title="Mozc" Level="1">'
++    if wxs.count(directory_marker) != 1 or wxs.count(feature_marker) != 1:
++      raise ValueError('Unexpected installer structure')
++    wxs = wxs.replace(directory_marker, directory_marker +
++                      '<Directory Id="MozcWinUIDir" Name="WinUI">' +
++                      ''.join(entries) + '</Directory>')
++    wxs = wxs.replace(feature_marker, feature_marker + ''.join(refs))
++    generated_wxs = pathlib.Path(temp_dir) / 'installer_winui.wxs'
++    generated_wxs.write_text(wxs, encoding='utf-8')
++    commands[commands.index('-src') + 1] = str(generated_wxs)
++    exec_command(commands, cwd=os.getcwd())
+ 
+ 
+ def main():
+@@ -181,6 +228,8 @@ def main():
+   parser.add_argument('--output', type=str)
+   parser.add_argument('--version_file', type=str)
+   parser.add_argument('--mozc_tool', type=str)
++  parser.add_argument('--winui_payload', type=str, required=True)
++  parser.add_argument('--winui_bridge', type=str, required=True)
+   parser.add_argument('--mozc_renderer', type=str)
+   parser.add_argument('--mozc_server', type=str)
+   parser.add_argument('--mozc_broker', type=str)
+diff --git a/src/win32/installer/installer_oss_64bit.wxs b/src/win32/installer/installer_oss_64bit.wxs
+index d1d8794..6119b5c 100644
+--- a/src/win32/installer/installer_oss_64bit.wxs
++++ b/src/win32/installer/installer_oss_64bit.wxs
+@@ -57,8 +57,8 @@
+     http://msdn.microsoft.com/en-us/library/aa367850.aspx.
+     So we change the product ID for every new version.
+   -->
+-  <Package Name="Mozc" Language="1041" Codepage="932" Version="$(var.MozcVersion)" Manufacturer="Google LLC" UpgradeCode="$(var.UpgradeCode)" InstallerVersion="500">
+-    <SummaryInformation Keywords="Installer" Description="Mozc インストーラー" Manufacturer="Google LLC" Codepage="932" />
++  <Package Name="Mozc" Language="1041" Codepage="932" Version="$(var.MozcVersion)" Manufacturer="Mozc community" UpgradeCode="$(var.UpgradeCode)" InstallerVersion="500">
++    <SummaryInformation Keywords="Installer" Description="Mozc インストーラー" Manufacturer="Mozc community" Codepage="932" />
+ 
+     <!--
+        While obtaining the OS build number from the registry does not seem to be officially
+@@ -271,9 +271,11 @@
+           <ServiceControl Id="StopMozcCacheService" Name="MozcCacheService" Stop="both" Remove="uninstall" Wait="yes" />
+         </Component>
+         <Component Id="MozcTIP32" Permanent="no" Bitness="always32">
++          <RemoveFile Id="RemoveMozcTip32OnInstall" Name="mozc_tip32.dll" On="install" />
+           <File Id="mozc_tip32.dll" Name="mozc_tip32.dll" DiskId="1" Checksum="yes" Source="$(var.MozcTIP32Path)" Vital="yes" />
+         </Component>
+         <Component Id="MozcTIP64" Permanent="no" Bitness="always64">
++          <RemoveFile Id="RemoveMozcTip64OnInstall" Name="mozc_tip64.dll" On="install" />
+           <File Id="mozc_tip64.dll" Name="mozc_tip64.dll" DiskId="1" Checksum="yes" Source="$(var.MozcTIP64Path)" Vital="yes" />
+         </Component>
+         <?if $(var.MozcTIP64ArmPath) != "" and $(var.MozcTIP64XPath) != "" ?>
+@@ -288,9 +290,12 @@
+           <File Id="mozc_broker.exe" Name="mozc_broker.exe" DiskId="1" Checksum="yes" Source="$(var.MozcBroker64Path)" Vital="yes" />
+         </Component>
+         <Component Id="MozcRenderer">
++          <!-- The renderer can change while retaining the upstream Mozc version. -->
++          <RemoveFile Id="RemoveMozcRendererOnInstall" Name="mozc_renderer.exe" On="install" />
+           <File Id="mozc_renderer.exe" Name="mozc_renderer.exe" DiskId="1" Vital="yes" Checksum="yes" Source="$(var.MozcRenderer64Path)" />
+         </Component>
+         <Component Id="MozcTool">
++          <RemoveFile Id="RemoveMozcToolOnInstall" Name="mozc_tool.exe" On="install" />
+           <File Id="mozc_tool.exe" Name="mozc_tool.exe" DiskId="1" Checksum="yes" Source="$(var.MozcToolPath)" Vital="yes" />
+         </Component>
+         <?if $(var.VSConfigurationName) = "Release" ?>
+diff --git a/src/win32/tip/tip_text_service.cc b/src/win32/tip/tip_text_service.cc
+index 23c62a9..1f6c106 100644
+--- a/src/win32/tip/tip_text_service.cc
++++ b/src/win32/tip/tip_text_service.cc
+@@ -114,7 +114,7 @@ constexpr UINT kUpdateUIMessage = WM_USER;
+ 
+ #ifdef GOOGLE_JAPANESE_INPUT_BUILD
+ 
+-constexpr char kHelpUrl[] = "http://www.google.com/support/ime/japanese";
++constexpr char kHelpUrl[] = "https://github.com/himeyama/i";
+ constexpr wchar_t kTaskWindowClassName[] =
+     L"Google Japanese Input Task Message Window";
+ 
+@@ -148,7 +148,7 @@ constexpr GUID kTipFunctionProvider = {
+ 
+ #else  // GOOGLE_JAPANESE_INPUT_BUILD
+ 
+-constexpr char kHelpUrl[] = "https://github.com/google/mozc";
++constexpr char kHelpUrl[] = "https://github.com/himeyama/i";
+ constexpr wchar_t kTaskWindowClassName[] =
+     L"Mozc Immersive Task Message Window";
+ 
+diff --git a/src/gui/winui_bridge/BUILD.bazel b/src/gui/winui_bridge/BUILD.bazel
+new file mode 100644
+index 0000000..20b96b6
+--- /dev/null
++++ b/src/gui/winui_bridge/BUILD.bazel
+@@ -0,0 +1,35 @@
++load("//:build_defs.bzl", "mozc_cc_binary")
++
++mozc_cc_binary(
++    name = "mozc_winui_bridge",
++    srcs = ["bridge.cc"],
++    visibility = ["//visibility:public"],
++    deps = [
++        "//base:init_mozc",
++        "//base:config_file_stream",
++        "//client",
++        "//client/user_dictionary:user_dictionary_storage",
++        "//composer:key_parser",
++        "//config:config_handler",
++        "//dictionary:user_dictionary_util",
++        "//protocol:config_cc_proto",
++        "//session:keymap",
++        "@com_google_absl//absl/container:flat_hash_set",
++    ],
++)
++
++mozc_cc_binary(
++    name = "ime_smoke_test",
++    srcs = ["ime_smoke_test.cc"],
++    deps = [
++        "//base:init_mozc",
++        "//client",
++        "//protocol:commands_cc_proto",
++    ],
++)
++
++mozc_cc_binary(
++    name = "renderer_shutdown",
++    srcs = ["renderer_shutdown.cc"],
++    deps = ["//base:init_mozc", "//renderer:renderer_client"],
++)
+diff --git a/src/gui/winui_bridge/bridge.cc b/src/gui/winui_bridge/bridge.cc
+new file mode 100644
+index 0000000..75a7837
+--- /dev/null
++++ b/src/gui/winui_bridge/bridge.cc
+@@ -0,0 +1,301 @@
++// Copyright 2026 MozcWinUI contributors.
++// Use of this source code is governed by the BSD-style license in LICENSE.
++
++#include <charconv>
++#include <iostream>
++#include <memory>
++#include <sstream>
++#include <string>
++#include <string_view>
++#include <system_error>
++
++#include "absl/container/flat_hash_set.h"
++#include "absl/status/status.h"
++#include "base/init_mozc.h"
++#include "base/config_file_stream.h"
++#include "client/client.h"
++#include "client/user_dictionary/user_dictionary_storage.h"
++#include "composer/key_parser.h"
++#include "config/config_handler.h"
++#include "dictionary/user_dictionary_util.h"
++#include "protocol/config.pb.h"
++#include "session/keymap.h"
++
++namespace {
++bool ParseInt(const char* text, int min, int max, int* value) {
++  std::string_view input(text);
++  const auto result = std::from_chars(input.data(), input.data() + input.size(), *value);
++  return result.ec == std::errc{} && result.ptr == input.data() + input.size() &&
++         *value >= min && *value <= max;
++}
++std::string Hex(std::string_view text) {
++  static constexpr char digits[] = "0123456789ABCDEF";
++  if (text.empty()) return "-";
++  std::string out;
++  for (unsigned char c : text) { out += digits[c >> 4]; out += digits[c & 15]; }
++  return out;
++}
++bool Unhex(std::string_view text, std::string* out) {
++  out->clear();
++  if (text == "-") return true;
++  if (text.size() % 2 || text.size() > 131072) return false;
++  auto digit = [](char c) -> int { return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
++  for (size_t i = 0; i < text.size(); i += 2) {
++    int a = digit(text[i]), b = digit(text[i + 1]);
++    if (a < 0 || b < 0) return false;
++    out->push_back(static_cast<char>((a << 4) | b));
++  }
++  return true;
++}
++}  // namespace
++
++int main(int argc, char* argv[]) {
++  mozc::InitMozc(argv[0], &argc, &argv);
++  if (argc < 2) return 2;
++  std::string test_dictionary_path;
++  if (argc >= 4 && std::string_view(argv[1]) == "--test-dictionary") {
++    test_dictionary_path = argv[2];
++    argv += 2;
++    argc -= 2;
++  }
++  const std::string_view operation(argv[1]);
++  if (operation == "dictionary-list" || operation == "dictionary-create" ||
++      operation == "dictionary-delete" || operation == "dictionary-rename" ||
++      operation == "dictionary-add" || operation == "dictionary-edit" || operation == "dictionary-remove") {
++    std::unique_ptr<mozc::UserDictionaryStorage> owned = test_dictionary_path.empty()
++        ? std::make_unique<mozc::UserDictionaryStorage>()
++        : std::make_unique<mozc::UserDictionaryStorage>(test_dictionary_path);
++    mozc::UserDictionaryStorage& storage = *owned;
++    if (!storage.Lock()) return 5;
++    auto status = storage.Load();
++    if (!status.ok() && !absl::IsNotFound(status)) return 5;
++    if (operation == "dictionary-list") {
++      if (argc != 2) return 2;
++      for (size_t i = 0; i < storage.dictionaries_size(); ++i) {
++        const auto& dict = storage.dictionaries(i);
++        std::cout << "D " << Hex(dict.name()) << '\n';
++        for (int j = 0; j < dict.entries_size(); ++j) {
++          const auto& entry = dict.entries(j);
++          std::cout << "E " << Hex(dict.name()) << ' ' << j << ' ' << Hex(entry.key()) << ' '
++                    << Hex(entry.value()) << ' ' << static_cast<int>(entry.pos()) << ' '
++                    << Hex(entry.comment()) << ' ' << Hex(entry.SerializeAsString()) << '\n';
++        }
++      }
++      return 0;
++    }
++    std::string name;
++    if (argc < 3 || !Unhex(argv[2], &name)) return 2;
++    if (operation == "dictionary-create") {
++      if (argc != 3 || !storage.CreateDictionary(name).ok()) return 2;
++    } else {
++      auto id = storage.GetUserDictionaryId(name);
++      if (!id.ok()) return 2;
++      auto* dict = storage.GetUserDictionary(*id);
++      if (!dict) return 2;
++      if (operation == "dictionary-delete") {
++        if (argc != 3 || !storage.DeleteDictionary(*id).ok()) return 2;
++      } else if (operation == "dictionary-rename") {
++        std::string new_name;
++        if (argc != 4 || !Unhex(argv[3], &new_name) || !storage.RenameDictionary(*id, new_name).ok()) return 2;
++      } else {
++        int index = -1, pos = 0;
++        int offset = 3;
++        std::string expected;
++        if (operation != "dictionary-add") {
++          if (argc < 5 || !ParseInt(argv[3], 0, dict->entries_size() - 1, &index) || !Unhex(argv[4], &expected) || dict->entries(index).SerializeAsString() != expected) return 6;
++          offset = 5;
++        }
++        if (operation == "dictionary-remove") {
++          if (argc != 5) return 2;
++          dict->mutable_entries()->DeleteSubrange(index, 1);
++        } else {
++          std::string key, value, comment;
++          if (argc != offset + 4 || !Unhex(argv[offset], &key) || !Unhex(argv[offset + 1], &value) ||
++              !ParseInt(argv[offset + 2], 0, 44, &pos) || !Unhex(argv[offset + 3], &comment)) return 2;
++          if (operation == "dictionary-add" && mozc::UserDictionaryStorage::IsDictionaryFull(*dict)) return 2;
++          mozc::user_dictionary::UserDictionary::Entry entry;
++          if (index >= 0) entry = dict->entries(index);
++          entry.set_key(key); entry.set_value(value);
++          entry.set_pos(static_cast<mozc::user_dictionary::UserDictionary::PosType>(pos)); entry.set_comment(comment);
++          if (!mozc::user_dictionary::ValidateEntry(entry).ok()) return 2;
++          if (index < 0) *dict->add_entries() = entry;
++          else *dict->mutable_entries(index) = entry;
++        }
++      }
++    }
++    if (!storage.Save().ok()) return 5;
++    if (!test_dictionary_path.empty()) return 0;
++    auto client = mozc::client::ClientFactory::NewClient();
++    return client->CheckVersionOrRestartServer() && client->Reload() ? 0 : 7;
++  }
++  if (operation == "get-roman" || operation == "get-keymap" ||
++      operation == "set-roman" || operation == "set-keymap" || operation == "validate-keymap") {
++    if (argc != 2) return 2;
++    auto client = mozc::client::ClientFactory::NewClient();
++    mozc::config::Config config;
++    if (!client->CheckVersionOrRestartServer() || !client->GetConfig(&config)) return 3;
++    if (operation == "get-roman" || operation == "get-keymap") {
++      const bool roman = operation == "get-roman";
++      const std::string& current = roman ? config.custom_roman_table() : config.custom_keymap_table();
++      if (!current.empty() && (roman || config.session_keymap() == mozc::config::Config::CUSTOM)) {
++        std::cout << current;
++        return 0;
++      }
++      auto keymap = config.session_keymap();
++      if (keymap == mozc::config::Config::NONE || keymap == mozc::config::Config::CUSTOM)
++        keymap = mozc::config::ConfigHandler::GetDefaultKeyMap();
++      const char* path = roman ? "system://romanji-hiragana.tsv" : mozc::keymap::KeyMapManager::GetKeyMapFileName(keymap);
++      if (!path) return 3;
++      std::unique_ptr<std::istream> stream(mozc::ConfigFileStream::LegacyOpen(path));
++      if (!stream) return 3;
++      std::cout << stream->rdbuf();
++      return 0;
++    }
++    std::string text((std::istreambuf_iterator<char>(std::cin)), std::istreambuf_iterator<char>());
++    if (text.empty() || text.size() > 1048576) return 2;
++    std::istringstream lines(text);
++    std::string line;
++    int count = 0;
++    while (std::getline(lines, line)) {
++      if (!line.empty() && line.back() == '\r') line.pop_back();
++      if (line.empty() || line[0] == '#') continue;
++      const size_t first = line.find('\t');
++      if (first == std::string::npos || first == 0) return 2;
++      if (operation == "set-keymap" || operation == "validate-keymap") {
++        const size_t second = line.find('\t', first + 1);
++        if (second == std::string::npos || second == first + 1 || second + 1 == line.size()) return 2;
++        if (count == 0 && line.substr(0, first) == "status") { ++count; continue; }
++        mozc::commands::KeyEvent key;
++        if (!mozc::KeyParser::ParseKey(line.substr(first + 1, second - first - 1), &key)) return 2;
++        mozc::keymap::KeyMapManager manager;
++        absl::flat_hash_set<std::string> commands;
++        const std::string state = line.substr(0, first);
++        if (state == "DirectInput") manager.AppendAvailableCommandNameDirect(commands);
++        else if (state == "Precomposition") manager.AppendAvailableCommandNamePrecomposition(commands);
++        else if (state == "Composition") manager.AppendAvailableCommandNameComposition(commands);
++        else if (state == "Conversion") manager.AppendAvailableCommandNameConversion(commands);
++        else if (state == "Suggestion") manager.AppendAvailableCommandNameSuggestion(commands);
++        else if (state == "Prediction") manager.AppendAvailableCommandNamePrediction(commands);
++        else if (state == "ZeroQuerySuggestion") manager.AppendAvailableCommandNameZeroQuerySuggestion(commands);
++        else return 2;
++        if (!commands.contains(line.substr(second + 1)) && line.substr(second + 1) != "ReportBug") return 2;
++      } else if (first + 1 == line.size()) return 2;
++      ++count;
++    }
++    if (!count) return 2;
++    if (operation == "validate-keymap") return 0;
++    if (operation == "set-roman") config.set_custom_roman_table(text);
++    else { config.set_custom_keymap_table(text); config.set_session_keymap(mozc::config::Config::CUSTOM); }
++    return client->SetConfig(config) ? 0 : 4;
++  }
++  if (operation == "get-forms" || operation == "set-forms") {
++    auto client = mozc::client::ClientFactory::NewClient();
++    mozc::config::Config config;
++    if (!client->CheckVersionOrRestartServer() || !client->GetConfig(&config)) return 3;
++    if (config.character_form_rules_size() == 0) {
++      mozc::config::Config defaults;
++      mozc::config::ConfigHandler::GetDefaultConfig(&defaults);
++      *config.mutable_character_form_rules() = defaults.character_form_rules();
++    }
++    if (operation == "get-forms") {
++      if (argc != 2) return 2;
++      for (const auto& rule : config.character_form_rules())
++        std::cout << rule.group() << '\t' << static_cast<int>(rule.preedit_character_form())
++                  << '\t' << static_cast<int>(rule.conversion_character_form()) << '\n';
++      return 0;
++    }
++    if (argc != 2 + config.character_form_rules_size() * 2) return 2;
++    for (int i = 0; i < config.character_form_rules_size(); ++i) {
++      int preedit, conversion;
++      if (!ParseInt(argv[2 + i * 2], 0, 2, &preedit) ||
++          !ParseInt(argv[3 + i * 2], 0, 2, &conversion)) return 2;
++      auto* rule = config.mutable_character_form_rules(i);
++      if (rule->group() == "ア" && preedit != 1) return 2;
++      rule->set_preedit_character_form(static_cast<mozc::config::Config::CharacterForm>(preedit));
++      rule->set_conversion_character_form(static_cast<mozc::config::Config::CharacterForm>(conversion));
++    }
++    return client->SetConfig(config) ? 0 : 4;
++  }
++  if (operation == "get-advanced" || operation == "set-advanced") {
++    constexpr int kCount = 25;
++    if ((operation == "get-advanced" && argc != 2) ||
++        (operation == "set-advanced" && argc != kCount + 2)) return 2;
++    auto client = mozc::client::ClientFactory::NewClient();
++    mozc::config::Config config;
++    if (!client->CheckVersionOrRestartServer() || !client->GetConfig(&config)) return 3;
++    if (operation == "get-advanced") {
++      std::cout << static_cast<int>(config.symbol_method()) << ' '
++        << static_cast<int>(config.space_character_form()) << ' '
++        << static_cast<int>(config.selection_shortcut()) << ' '
++        << static_cast<int>(config.numpad_character_form()) << ' '
++        << static_cast<int>(config.session_keymap()) << ' '
++        << config.use_keyboard_to_change_preedit_method() << ' '
++        << config.use_single_kanji_conversion() << ' ' << config.use_symbol_conversion() << ' '
++        << config.use_emoticon_conversion() << ' ' << config.use_date_conversion() << ' '
++        << config.use_emoji_conversion() << ' ' << config.use_number_conversion() << ' '
++        << config.use_calculator() << ' ' << config.use_t13n_conversion() << ' '
++        << config.use_zip_code_conversion() << ' ' << config.use_spelling_correction() << ' '
++        << config.information_list_config().use_local_usage_dictionary() << ' '
++        << config.auto_switch_composition_mode() << ' ' << config.use_auto_conversion() << ' '
++        << config.auto_conversion_key() << ' ' << static_cast<int>(config.shift_key_mode_switch()) << ' '
++        << config.suggestions_size() << ' ' << config.presentation_mode() << ' '
++        << config.incognito_mode() << ' ' << config.check_default() << std::endl;
++      return 0;
++    }
++    int values[kCount];
++    const int minimum[kCount] = {0,0,0,0,-1,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0};
++    const int maximum[kCount] = {3,2,2,3,5,1,1,1,1,1,1,1,1,1,1,1,1,1,1,15,2,9,1,1,1};
++    for (int i = 0; i < kCount; ++i)
++      if (!ParseInt(argv[i + 2], minimum[i], maximum[i], &values[i])) return 2;
++    config.set_symbol_method(static_cast<mozc::config::Config::SymbolMethod>(values[0]));
++    config.set_space_character_form(static_cast<mozc::config::Config::FundamentalCharacterForm>(values[1]));
++    config.set_selection_shortcut(static_cast<mozc::config::Config::SelectionShortcut>(values[2]));
++    config.set_numpad_character_form(static_cast<mozc::config::Config::NumpadCharacterForm>(values[3]));
++    config.set_session_keymap(static_cast<mozc::config::Config::SessionKeymap>(values[4]));
++    config.set_use_keyboard_to_change_preedit_method(values[5]);
++    config.set_use_single_kanji_conversion(values[6]); config.set_use_symbol_conversion(values[7]);
++    config.set_use_emoticon_conversion(values[8]); config.set_use_date_conversion(values[9]);
++    config.set_use_emoji_conversion(values[10]); config.set_use_number_conversion(values[11]);
++    config.set_use_calculator(values[12]); config.set_use_t13n_conversion(values[13]);
++    config.set_use_zip_code_conversion(values[14]); config.set_use_spelling_correction(values[15]);
++    config.mutable_information_list_config()->set_use_local_usage_dictionary(values[16]);
++    config.set_auto_switch_composition_mode(values[17]); config.set_use_auto_conversion(values[18]);
++    config.set_auto_conversion_key(values[19]);
++    config.set_shift_key_mode_switch(static_cast<mozc::config::Config::ShiftKeyModeSwitch>(values[20]));
++    config.set_suggestions_size(values[21]); config.set_presentation_mode(values[22]);
++    config.set_incognito_mode(values[23]); config.set_check_default(values[24]);
++    return client->SetConfig(config) ? 0 : 4;
++  }
++  if (argc != 2 && argc != 9) return 2;
++  if ((operation == "get" && argc != 2) ||
++      (operation == "set" && argc != 9) ||
++      (operation != "get" && operation != "set")) return 2;
++
++  std::unique_ptr<mozc::client::ClientInterface> client =
++      mozc::client::ClientFactory::NewClient();
++  mozc::config::Config config;
++  if (!client->CheckVersionOrRestartServer() || !client->GetConfig(&config)) return 3;
++  if (operation == "get") {
++    std::cout << static_cast<int>(config.preedit_method()) << ' '
++              << static_cast<int>(config.punctuation_method()) << ' '
++              << static_cast<int>(config.history_learning_level()) << ' '
++              << config.use_history_suggest() << ' '
++              << config.use_dictionary_suggest() << ' '
++              << config.use_realtime_conversion() << ' '
++              << config.use_mode_indicator() << std::endl;
++    return 0;
++  }
++  int values[7];
++  for (int i = 0; i < 7; ++i) {
++    const int maximum = i == 1 ? 3 : i == 2 ? 2 : 1;
++    if (!ParseInt(argv[i + 2], 0, maximum, &values[i])) return 2;
++  }
++  config.set_preedit_method(static_cast<mozc::config::Config::PreeditMethod>(values[0]));
++  config.set_punctuation_method(static_cast<mozc::config::Config::PunctuationMethod>(values[1]));
++  config.set_history_learning_level(static_cast<mozc::config::Config::HistoryLearningLevel>(values[2]));
++  config.set_use_history_suggest(values[3] != 0);
++  config.set_use_dictionary_suggest(values[4] != 0);
++  config.set_use_realtime_conversion(values[5] != 0);
++  config.set_use_mode_indicator(values[6] != 0);
++  return client->SetConfig(config) ? 0 : 4;
++}
+diff --git a/src/gui/winui_bridge/ime_smoke_test.cc b/src/gui/winui_bridge/ime_smoke_test.cc
+new file mode 100644
+index 0000000..45f84cf
+--- /dev/null
++++ b/src/gui/winui_bridge/ime_smoke_test.cc
+@@ -0,0 +1,47 @@
++// Copyright 2026 MozcWinUI contributors.
++// Use of this source code is governed by the BSD-style license in LICENSE.
++#include <iostream>
++#include <memory>
++#include <string>
++#include <string_view>
++
++#include "base/init_mozc.h"
++#include "client/client.h"
++#include "protocol/commands.pb.h"
++
++int main(int argc, char* argv[]) {
++  mozc::InitMozc(argv[0], &argc, &argv);
++  std::unique_ptr<mozc::client::ClientInterface> client =
++      mozc::client::ClientFactory::NewClient();
++  client->set_suppress_error_dialog(true);
++  mozc::commands::Output output;
++  mozc::commands::SessionCommand command;
++  command.set_type(mozc::commands::SessionCommand::TURN_ON_IME);
++  command.set_composition_mode(mozc::commands::HIRAGANA);
++  if (!client->CheckVersionOrRestartServer() ||
++      !client->SendCommand(command, &output)) return 1;
++  for (char c : std::string_view("nihongo")) {
++    mozc::commands::KeyEvent key;
++    key.set_key_code(c);
++    key.set_mode(mozc::commands::HIRAGANA);
++    key.set_activated(true);
++    output.Clear();
++    if (!client->SendKey(key, &output) || !output.consumed()) return 2;
++  }
++  if (!output.has_preedit() || output.preedit().segment_size() == 0) return 3;
++  mozc::commands::KeyEvent space;
++  space.set_special_key(mozc::commands::KeyEvent::SPACE);
++  space.set_mode(mozc::commands::HIRAGANA);
++  space.set_activated(true);
++  output.Clear();
++  if (!client->SendKey(space, &output) || !output.consumed()) return 4;
++  mozc::commands::KeyEvent enter;
++  enter.set_special_key(mozc::commands::KeyEvent::ENTER);
++  enter.set_mode(mozc::commands::HIRAGANA);
++  enter.set_activated(true);
++  output.Clear();
++  if (!client->SendKey(enter, &output) || !output.has_result() ||
++      output.result().value().empty() || output.result().value() == "nihongo") return 5;
++  std::cout << output.result().value() << std::endl;
++  return 0;
++}
+diff --git a/src/gui/winui_bridge/renderer_shutdown.cc b/src/gui/winui_bridge/renderer_shutdown.cc
+new file mode 100644
+index 0000000..631fde4
+--- /dev/null
++++ b/src/gui/winui_bridge/renderer_shutdown.cc
+@@ -0,0 +1,14 @@
++// Copyright 2026 MozcWinUI contributors.
++// Use of this source code is governed by the BSD-style license in LICENSE.
++#include <memory>
++
++#include "base/init_mozc.h"
++#include "renderer/renderer_client.h"
++
++int main(int argc, char* argv[]) {
++  mozc::InitMozc(argv[0], &argc, &argv);
++  std::unique_ptr<mozc::renderer::RendererClient> renderer =
++      mozc::renderer::RendererClient::Create();
++  renderer->set_suppress_error_dialog(true);
++  return renderer->Shutdown(false) ? 0 : 1;
++}
+diff --git a/src/renderer/win32/winui_candidate_host.cc b/src/renderer/win32/winui_candidate_host.cc
+new file mode 100644
+index 0000000..6050130
+--- /dev/null
++++ b/src/renderer/win32/winui_candidate_host.cc
+@@ -0,0 +1,168 @@
++// Copyright 2026 MozcWinUI contributors.
++// Use of this source code is governed by the BSD-style license in LICENSE.
++#include "renderer/win32/winui_candidate_host.h"
++
++#include <windows.h>
++#include <cstdint>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace mozc::renderer::win32 {
++namespace {
++constexpr ULONG_PTR kPacketTag = 0x4d5a4331;
++constexpr UINT kHideMessage = WM_APP + 0x301;
++constexpr UINT kReadyMessage = WM_APP + 0x302;
++constexpr DWORD kTimeoutMs = 1000;
++constexpr ULONGLONG kStartupWaitMs = 5000;
++
++void AppendInt(std::vector<char>& data, uint32_t value) {
++  for (int i = 0; i < 4; ++i) data.push_back(static_cast<char>(value >> (i * 8)));
++}
++
++bool AppendText(std::vector<char>& data, std::string_view value) {
++  if (value.size() > 65536 || data.size() + value.size() + 4 > 1048576) return false;
++  AppendInt(data, static_cast<uint32_t>(value.size()));
++  data.insert(data.end(), value.begin(), value.end());
++  return true;
++}
++
++struct WindowSearch { DWORD process_id; HWND found; };
++BOOL CALLBACK FindWindowForProcess(HWND window, LPARAM arg) {
++  auto* search = reinterpret_cast<WindowSearch*>(arg);
++  DWORD pid = 0;
++  GetWindowThreadProcessId(window, &pid);
++  if (pid != search->process_id) return TRUE;
++  wchar_t title[64] = {};
++  GetWindowTextW(window, title, 64);
++  if (std::wstring_view(title) == L"Mozc WinUI Candidate Host") {
++    search->found = window;
++    return FALSE;
++  }
++  return TRUE;
++}
++}  // namespace
++
++WinUiCandidateHost::~WinUiCandidateHost() {
++  if (HWND window = window_.load()) PostMessageW(window, WM_CLOSE, 0, 0);
++  if (process_ != nullptr) CloseHandle(process_);
++}
++
++void WinUiCandidateHost::Start() {
++  if (process_ != nullptr) {
++    if (WaitForSingleObject(process_, 0) == WAIT_TIMEOUT) return;
++    CloseHandle(process_);
++    process_ = nullptr;
++    process_id_ = 0;
++    window_.store(nullptr);
++  }
++  const ULONGLONG now = GetTickCount64();
++  if (now < next_start_) return;
++  next_start_ = now + 5000;
++  wchar_t module[32768];
++  DWORD length = GetModuleFileNameW(nullptr, module, 32768);
++  if (length == 0 || length >= 32768) return;
++  std::wstring path(module, length);
++  size_t separator = path.find_last_of(L"\\/");
++  if (separator == std::wstring::npos) return;
++  path.resize(separator + 1);
++  path += L"WinUI\\MozcWinUI.exe";
++  std::wstring arguments = L"\"" + path + L"\" --candidate-host";
++  STARTUPINFOW startup = {};
++  startup.cb = sizeof(startup);
++  PROCESS_INFORMATION process = {};
++  if (!CreateProcessW(path.c_str(), arguments.data(), nullptr, nullptr, FALSE, 0,
++                      nullptr, nullptr, &startup, &process)) return;
++  CloseHandle(process.hThread);
++  process_ = process.hProcess;
++  process_id_ = process.dwProcessId;
++}
++
++HWND WinUiCandidateHost::FindHostWindow() {
++  if (process_ == nullptr || WaitForSingleObject(process_, 0) != WAIT_TIMEOUT) Start();
++  if (process_ == nullptr || WaitForSingleObject(process_, 0) != WAIT_TIMEOUT) return nullptr;
++  HWND window = window_.load();
++  DWORD pid = 0;
++  if (window && IsWindow(window)) GetWindowThreadProcessId(window, &pid);
++  if (pid == process_id_) return window;
++  WindowSearch search{process_id_, nullptr};
++  EnumWindows(FindWindowForProcess, reinterpret_cast<LPARAM>(&search));
++  DWORD_PTR ready = 0;
++  if (search.found &&
++      (!SendMessageTimeoutW(search.found, kReadyMessage, 0, 0,
++                            SMTO_ABORTIFHUNG | SMTO_BLOCK, 50, &ready) || ready != 1))
++    search.found = nullptr;
++  window_.store(search.found);
++  return search.found;
++}
++
++bool WinUiCandidateHost::Show(const commands::CandidateWindow& candidates,
++                              uint32_t receiver, const RECT& bounds, HWND sender) {
++  HWND window = FindHostWindow();
++  // The host is started in advance, but a cold WinUI launch can still be in
++  // progress when the first candidate update arrives. Wait for it before
++  // choosing the legacy renderer, while retaining fallback on launch failure.
++  if (!window && process_ && WaitForSingleObject(process_, 0) == WAIT_TIMEOUT) {
++    const ULONGLONG deadline = GetTickCount64() + kStartupWaitMs;
++    do {
++      if (WaitForSingleObject(process_, 20) != WAIT_TIMEOUT) break;
++      window = FindHostWindow();
++    } while (!window && GetTickCount64() < deadline);
++  }
++  if (!window || candidates.candidate_size() < 1 || candidates.candidate_size() > 100)
++    return false;
++  std::vector<char> data;
++  AppendInt(data, static_cast<uint32_t>(bounds.left));
++  AppendInt(data, static_cast<uint32_t>(bounds.top));
++  AppendInt(data, static_cast<uint32_t>(bounds.right - bounds.left));
++  AppendInt(data, static_cast<uint32_t>(bounds.bottom - bounds.top));
++  AppendInt(data, receiver);
++  AppendInt(data, static_cast<uint32_t>(candidates.candidate_size()));
++  const bool has_selection = candidates.has_focused_index() || candidates.has_sub_candidate_window();
++  const uint32_t selected = candidates.has_focused_index()
++      ? candidates.focused_index()
++      : candidates.has_sub_candidate_window() ? candidates.sub_candidate_window().position() : 0;
++  for (const auto& item : candidates.candidate()) {
++    if (!item.has_id()) return false;
++    AppendInt(data, static_cast<uint32_t>(item.id()));
++    AppendInt(data, has_selection && item.index() == selected);
++    const auto& annotation = item.annotation();
++    const std::string value = annotation.prefix() +
++        (annotation.has_display_value() ? annotation.display_value() : item.value()) +
++        annotation.suffix();
++    if (!AppendText(data, value) || !AppendText(data, annotation.shortcut()) ||
++        !AppendText(data, annotation.description())) return false;
++  }
++  AppendInt(data, candidates.size());
++  AppendInt(data, has_selection ? selected : UINT32_MAX);
++  std::string title, description;
++  for (const auto& item : candidates.candidate()) {
++    if (!has_selection || item.index() != selected || !item.has_information_id()) continue;
++    for (const auto& info : candidates.usages().information()) {
++      if (info.id() == item.information_id()) {
++        title = info.title();
++        description = info.description();
++        break;
++      }
++    }
++  }
++  if (!AppendText(data, title) || !AppendText(data, description)) return false;
++  COPYDATASTRUCT copy{kPacketTag, static_cast<DWORD>(data.size()), data.data()};
++  DWORD_PTR result = 0;
++  return SendMessageTimeoutW(window, WM_COPYDATA, reinterpret_cast<WPARAM>(sender),
++                             reinterpret_cast<LPARAM>(&copy),
++                             SMTO_ABORTIFHUNG | SMTO_BLOCK, kTimeoutMs, &result) && result == 1;
++}
++
++void WinUiCandidateHost::Hide() {
++  HWND window = FindHostWindow();
++  if (!window) return;
++  DWORD_PTR result = 0;
++  SendMessageTimeoutW(window, kHideMessage, 0, 0, SMTO_ABORTIFHUNG | SMTO_BLOCK,
++                      kTimeoutMs, &result);
++}
++
++void WinUiCandidateHost::AsyncHide() {
++  if (HWND window = window_.load()) PostMessageW(window, kHideMessage, 0, 0);
++}
++}  // namespace mozc::renderer::win32
+diff --git a/src/renderer/win32/winui_candidate_host.h b/src/renderer/win32/winui_candidate_host.h
+new file mode 100644
+index 0000000..45834ab
+--- /dev/null
++++ b/src/renderer/win32/winui_candidate_host.h
+@@ -0,0 +1,34 @@
++// Copyright 2026 MozcWinUI contributors.
++// Use of this source code is governed by the BSD-style license in LICENSE.
++#ifndef MOZC_RENDERER_WIN32_WINUI_CANDIDATE_HOST_H_
++#define MOZC_RENDERER_WIN32_WINUI_CANDIDATE_HOST_H_
++
++#include <windows.h>
++#include <atomic>
++#include <cstdint>
++
++#include "protocol/candidate_window.pb.h"
++
++namespace mozc::renderer::win32 {
++
++class WinUiCandidateHost {
++ public:
++  WinUiCandidateHost() = default;
++  WinUiCandidateHost(const WinUiCandidateHost&) = delete;
++  WinUiCandidateHost& operator=(const WinUiCandidateHost&) = delete;
++  ~WinUiCandidateHost();
++  void Start();
++  bool Show(const commands::CandidateWindow& candidates, uint32_t receiver,
++            const RECT& bounds, HWND sender);
++  void Hide();
++  void AsyncHide();
++
++ private:
++  HWND FindHostWindow();
++  HANDLE process_ = nullptr;
++  DWORD process_id_ = 0;
++  ULONGLONG next_start_ = 0;
++  std::atomic<HWND> window_{nullptr};
++};
++}  // namespace mozc::renderer::win32
++#endif  // MOZC_RENDERER_WIN32_WINUI_CANDIDATE_HOST_H_
+diff --git a/src/renderer/win32/winui_candidate_host_smoke.cc b/src/renderer/win32/winui_candidate_host_smoke.cc
+new file mode 100644
+index 0000000..3642878
+--- /dev/null
++++ b/src/renderer/win32/winui_candidate_host_smoke.cc
+@@ -0,0 +1,48 @@
++// Copyright 2026 MozcWinUI contributors.
++// Use of this source code is governed by the BSD-style license in LICENSE.
++#include <windows.h>
++#include <iostream>
++
++#include "protocol/candidate_window.pb.h"
++#include "renderer/win32/winui_candidate_host.h"
++
++int main() {
++  HWND foreground = GetForegroundWindow();
++  mozc::renderer::win32::WinUiCandidateHost host;
++  mozc::renderer::win32::WinUiCandidateHost sub_host;
++  host.Start();
++  sub_host.Start();
++  mozc::commands::CandidateWindow candidates;
++  candidates.set_size(2);
++  candidates.set_focused_index(0);
++  auto* first = candidates.add_candidate();
++  first->set_index(0);
++  first->set_id(17);
++  first->set_value("\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e");
++  first->mutable_annotation()->set_shortcut("1");
++  auto* second = candidates.add_candidate();
++  second->set_index(1);
++  second->set_id(18);
++  second->set_value("\xe3\x81\xab\xe3\x81\xbb\xe3\x82\x93\xe3\x81\x94");
++  second->mutable_annotation()->set_shortcut("2");
++  RECT bounds{300, 300, 720, 440};
++  bool shown = false;
++  for (int i = 0; i < 100 && !shown; ++i) {
++    shown = host.Show(candidates, 0, bounds, nullptr);
++    if (!shown) Sleep(200);
++  }
++  if (!shown) return 1;
++  RECT sub_bounds{724, 340, 1144, 480};
++  bool sub_shown = false;
++  for (int i = 0; i < 100 && !sub_shown; ++i) {
++    sub_shown = sub_host.Show(candidates, 0, sub_bounds, nullptr);
++    if (!sub_shown) Sleep(200);
++  }
++  if (!sub_shown) return 3;
++  Sleep(500);
++  if (GetForegroundWindow() != foreground) return 2;
++  host.Hide();
++  sub_host.Hide();
++  std::cout << "WinUI parent and child hosts accepted candidate data without activating.\n";
++  return 0;
++}
+diff --git a/src/renderer/win32/winui_window_manager_smoke.cc b/src/renderer/win32/winui_window_manager_smoke.cc
+new file mode 100644
+index 0000000..b539f97
+--- /dev/null
++++ b/src/renderer/win32/winui_window_manager_smoke.cc
+@@ -0,0 +1,121 @@
++// Copyright 2026 MozcWinUI contributors.
++// Use of this source code is governed by the BSD-style license in LICENSE.
++#include <windows.h>
++#include <tlhelp32.h>
++
++#include <cstdint>
++#include <iostream>
++#include <memory>
++#include <set>
++#include <string_view>
++
++#include "base/win32/scoped_com.h"
++#include "protocol/commands.pb.h"
++#include "protocol/renderer_command.pb.h"
++#include "renderer/win32/text_renderer.h"
++#include "renderer/win32/window_manager.h"
++
++namespace {
++std::set<DWORD> ChildProcesses() {
++  std::set<DWORD> result;
++  HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
++  if (snapshot == INVALID_HANDLE_VALUE) return result;
++  PROCESSENTRY32W entry{};
++  entry.dwSize = sizeof(entry);
++  if (Process32FirstW(snapshot, &entry)) {
++    do {
++      if (entry.th32ParentProcessID == GetCurrentProcessId()) result.insert(entry.th32ProcessID);
++    } while (Process32NextW(snapshot, &entry));
++  }
++  CloseHandle(snapshot);
++  return result;
++}
++struct Search { const std::set<DWORD>* pids; int visible = 0; };
++BOOL CALLBACK CountHosts(HWND window, LPARAM arg) {
++  auto* search = reinterpret_cast<Search*>(arg);
++  DWORD pid = 0;
++  GetWindowThreadProcessId(window, &pid);
++  if (!search->pids->contains(pid) || !IsWindowVisible(window)) return TRUE;
++  wchar_t title[64]{};
++  GetWindowTextW(window, title, 64);
++  if (std::wstring_view(title) == L"Mozc WinUI Candidate Host") ++search->visible;
++  return TRUE;
++}
++int VisibleHosts() {
++  const std::set<DWORD> children = ChildProcesses();
++  Search search{&children};
++  EnumWindows(CountHosts, reinterpret_cast<LPARAM>(&search));
++  return search.visible;
++}
++void AddCandidate(mozc::commands::CandidateWindow* window, int index, int id,
++                  const char* value) {
++  auto* candidate = window->add_candidate();
++  candidate->set_index(index);
++  candidate->set_id(id);
++  candidate->set_value(value);
++}
++}  // namespace
++
++int main() {
++  mozc::ScopedCOMInitializer com;
++  auto text = mozc::renderer::win32::TextRenderer::Create(GetDpiForSystem());
++  if (!text) return 1;
++  HWND target = CreateWindowExW(0, L"STATIC", L"Mozc test target", WS_OVERLAPPED,
++                                100, 100, 600, 400, nullptr, nullptr,
++                                GetModuleHandleW(nullptr), nullptr);
++  if (!target) return 2;
++  HWND foreground = GetForegroundWindow();
++  mozc::renderer::win32::WindowManager manager(text.get());
++  manager.Initialize();
++  mozc::commands::RendererCommand command;
++  command.set_type(mozc::commands::RendererCommand::UPDATE);
++  command.set_visible(true);
++  auto* info = command.mutable_application_info();
++  info->set_target_window_handle(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(target)));
++  info->set_ui_visibilities(mozc::commands::RendererCommand::ApplicationInfo::ShowCandidateWindow);
++  info->set_input_framework(mozc::commands::RendererCommand::ApplicationInfo::TSF);
++  auto* point = info->mutable_composition_target();
++  point->set_position(0);
++  point->mutable_top_left()->set_x(300);
++  point->mutable_top_left()->set_y(300);
++  point->set_line_height(24);
++  auto* area = point->mutable_document_area();
++  area->set_left(100); area->set_top(100); area->set_right(700); area->set_bottom(500);
++  auto* main = command.mutable_output()->mutable_candidate_window();
++  main->set_size(2); main->set_position(0); main->set_focused_index(1);
++  main->set_category(mozc::commands::CONVERSION);
++  AddCandidate(main, 0, 10, "first");
++  AddCandidate(main, 1, 11, "other");
++  auto* sub = main->mutable_sub_candidate_window();
++  sub->set_size(2); sub->set_position(1); sub->set_focused_index(0);
++  sub->set_display_type(mozc::commands::CASCADE);
++  AddCandidate(sub, 0, 11, "one");
++  AddCandidate(sub, 1, 12, "two");
++  // The first update must use both WinUI hosts, even on a cold start.
++  manager.UpdateLayout(command);
++  bool shown = VisibleHosts() == 2;
++  int result = !shown ? 3 : GetForegroundWindow() != foreground ? 4 : 0;
++  if (shown) {
++    main->clear_focused_index();
++    manager.UpdateLayout(command);
++    if (VisibleHosts() != 2) result = 6;
++    main->clear_sub_candidate_window();
++    main->set_focused_index(0);
++    main->mutable_candidate(0)->set_information_id(42);
++    auto* usage = main->mutable_usages()->add_information();
++    usage->set_id(42);
++    usage->set_title("first");
++    usage->set_description("example usage");
++    manager.UpdateLayout(command);
++    Sleep(200);
++    if (VisibleHosts() != 1) result = 7;
++  }
++  command.set_visible(false);
++  manager.UpdateLayout(command);
++  Sleep(200);
++  if (VisibleHosts() != 0) result = 5;
++  manager.DestroyAllWindows();
++  DestroyWindow(target);
++  if (result == 0) std::cout << "Parent and child candidates were displayed and hidden.\n";
++  return result;
++}

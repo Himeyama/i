@@ -1,7 +1,9 @@
 """Publish the WinUI settings app and build the x64 Mozc MSI."""
 
 import pathlib
+import argparse
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -14,6 +16,14 @@ source = root / "mozc" / "src"
 bazel = root / "mozc" / "bazelisk.exe"
 payload = source / "win32" / "installer" / "winui_payload.zip"
 
+parser = argparse.ArgumentParser()
+parser.add_argument("--version", help="Release version, e.g. 0.1.0")
+args = parser.parse_args()
+version = args.version or ET.parse(app / "MozcWinUI.csproj").findtext(".//Version")
+if not version or not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
+    raise SystemExit("バージョンは 0.1.0 の形式で指定してください。")
+if not bazel.is_file() and shutil.which("bazelisk"):
+    bazel = pathlib.Path(shutil.which("bazelisk"))
 if not bazel.is_file():
     raise SystemExit("Mozc の bazelisk.exe が見つかりません。")
 if not (source / "third_party" / "qt" / "bin" / "Qt6Core.dll").is_file():
@@ -25,6 +35,7 @@ with tempfile.TemporaryDirectory(prefix="mozc-winui-publish-") as temp:
         ["dotnet", "publish", "-c", "Release", "-p:Platform=x64",
          "-r", "win-x64", "--self-contained", "true",
          "-p:PublishReadyToRun=false", "-p:PublishTrimmed=false",
+         f"-p:Version={version}",
          "-o", str(publish)],
         cwd=app, check=True,
     )
@@ -44,9 +55,6 @@ subprocess.run(
 installer = source / "bazel-bin" / "win32" / "installer" / "Mozc64.msi"
 distribution = root / "dist"
 distribution.mkdir(exist_ok=True)
-version = ET.parse(app / "MozcWinUI.csproj").findtext(".//Version")
-if not version:
-    raise SystemExit("WinUI アプリのバージョンが見つかりません。")
 destination = distribution / f"MozcWinUI-{version}-x64.msi"
 counter = 1
 while destination.exists():

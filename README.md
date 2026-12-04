@@ -8,6 +8,12 @@ Visual Studio 2022 の C++ x86/x64 ビルドツールと ATL、Windows SDK、Pyt
 
 準備後、ルートで `python build_windows.py` を実行します。WinUI アプリを発行し、設定ブリッジとともに Mozc の MSI に含めます。出力先は `dist` 内のバージョン付き MSI です。
 
+## GitHub Releases
+
+`v0.1.0` のような `vメジャー.マイナー.パッチ` タグを GitHub にプッシュすると、Windows x64 インストーラーをビルドし、そのタグの GitHub Release に `MozcWinUI-0.1.0-x64.msi` を添付します。Actions からタグを指定して手動実行することもできます。リポジトリの Actions に Releases への書き込みが許可されている必要があります。
+
+CI は Mozc のコミット `26a0f5ee9fafebf8524598194390d5510a51000c` を取得し、`patches/mozc-winui.patch` を適用します。Mozc 側を変更した場合は、この差分も更新してください。タグのバージョンは WinUI アプリと成果物のファイル名に使用します。MSI の製品バージョンは Mozc 側のバージョン定義に従います。
+
 この派生版は公式 Mozc と同じ Windows IME 登録を使います。既存の Mozc をインストールしている環境では、インストール前に既存の構成とユーザーデータを確認してください。
 
 ## 使用方法
