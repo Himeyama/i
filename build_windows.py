@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import zipfile
 import xml.etree.ElementTree as ET
@@ -18,6 +19,7 @@ payload = source / "win32" / "installer" / "winui_payload.zip"
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--version", help="Release version, e.g. 0.1.0")
+parser.add_argument("--bazel-disk-cache", type=pathlib.Path, help="Directory for Bazel build outputs")
 args = parser.parse_args()
 version = args.version or ET.parse(app / "MozcWinUI.csproj").findtext(".//Version")
 if not version or not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", version):
@@ -34,6 +36,7 @@ with tempfile.TemporaryDirectory(prefix="mozc-winui-publish-") as temp:
     subprocess.run(
         ["dotnet", "publish", "-c", "Release", "-p:Platform=x64",
          "-r", "win-x64", "--self-contained", "true",
+         "-p:PublishProfile=",
          "-p:PublishReadyToRun=false", "-p:PublishTrimmed=false",
          f"-p:Version={version}",
          "-o", str(publish)],
@@ -43,15 +46,19 @@ with tempfile.TemporaryDirectory(prefix="mozc-winui-publish-") as temp:
                    if path.is_file() and path.suffix.lower() != ".pdb")
     if not (publish / "MozcWinUI.exe").is_file():
         raise SystemExit("WinUI アプリの発行に失敗しました。")
-    with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+    with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
         for path in files:
             archive.write(path, path.relative_to(publish).as_posix())
 
-subprocess.run(
-    [str(bazel), "build", "package", "--config", "release_build",
-     "--platforms=//:windows-x86_64"],
-    cwd=source, check=True,
-)
+bazel_command = [str(bazel), "build", "package", "--config", "release_build",
+                 "--platforms=//:windows-x86_64"]
+# Clang diagnoses deprecated attributes in Abseil headers and incomplete
+# nullability annotations in upstream Mozc headers in many translation units.
+for warning in ("deprecated-attributes", "nullability-completeness"):
+    bazel_command.extend([f"--cxxopt=-Wno-{warning}", f"--host_cxxopt=-Wno-{warning}"])
+if args.bazel_disk_cache:
+    bazel_command.append(f"--disk_cache={args.bazel_disk_cache.resolve()}")
+subprocess.run(bazel_command, cwd=source, check=True)
 installer = source / "bazel-bin" / "win32" / "installer" / "Mozc64.msi"
 distribution = root / "dist"
 distribution.mkdir(exist_ok=True)
@@ -67,4 +74,5 @@ try:
     os.replace(temporary_path, destination)
 finally:
     temporary_path.unlink(missing_ok=True)
+sys.stdout.reconfigure(errors="backslashreplace")
 print("インストーラー:", destination)
