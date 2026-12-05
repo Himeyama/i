@@ -9,6 +9,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   build:
     runs-on: windows-2025
@@ -88,7 +92,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          installer="dist/MozcWinUI-${RELEASE_TAG#v}-x64.msi"
+          test -f "$installer"
           if ! gh release view "$RELEASE_TAG" >/dev/null 2>&1; then
-            gh release create "$RELEASE_TAG" --verify-tag --generate-notes
+            gh release create "$RELEASE_TAG" "$installer" --verify-tag --generate-notes
+          else
+            gh release upload "$RELEASE_TAG" "$installer" --clobber
           fi
-          gh release upload "$RELEASE_TAG" dist/*.msi --clobber
