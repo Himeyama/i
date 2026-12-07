@@ -38,7 +38,6 @@ public sealed partial class CandidatePopup : Window
         if (!SetWindowSubclass(_handle, _subclass, 1, 0))
             throw new InvalidOperationException("候補ウィンドウを初期化できません。");
         Panel.CandidateSelected += OnCandidateSelected;
-        Panel.CandidateHighlighted += OnCandidateHighlighted;
         Panel.ActualThemeChanged += (_, _) => UpdateBackdropTheme();
         Closed += (_, _) => { _micaController?.Dispose(); _acrylicController?.Dispose(); RemoveWindowSubclass(_handle, _subclass, 1); };
     }
@@ -118,13 +117,6 @@ public sealed partial class CandidatePopup : Window
         if (_receiver == 0) return;
         uint message = RegisterWindowMessage("mozc.renderer.message");
         if (message != 0) PostMessage((nint)(nuint)_receiver, message, 3, id);
-    }
-
-    void OnCandidateHighlighted(int id)
-    {
-        if (_receiver == 0) return;
-        uint message = RegisterWindowMessage("mozc.renderer.message");
-        if (message != 0) PostMessage((nint)(nuint)_receiver, message, 4, id);
     }
 
     nint WindowProcedure(nint window, uint message, nuint wParam, nint lParam, nuint subclassId, nuint reference)

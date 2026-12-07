@@ -1,10 +1,8 @@
 using System;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 
 namespace MozcWinUI;
@@ -14,8 +12,6 @@ internal sealed record CandidateRow(int Id, string Value, string Shortcut, strin
 public sealed partial class CandidatePanel : UserControl
 {
     internal event Action<int>? CandidateSelected;
-    internal event Action<int>? CandidateHighlighted;
-    ScreenPoint _lastPointer;
 
     public CandidatePanel() => InitializeComponent();
 
@@ -29,7 +25,6 @@ public sealed partial class CandidatePanel : UserControl
     internal void ShowCandidates(IReadOnlyList<CandidateRow> candidates, int total = 0, int focused = -1)
     {
         Rows.Children.Clear();
-        GetCursorPos(out _lastPointer);
         Button? focusedButton = null;
         int rowNumber = 0;
         foreach (CandidateRow candidate in candidates)
@@ -63,7 +58,6 @@ public sealed partial class CandidatePanel : UserControl
             row.Children.Add(description);
             button.Content = row;
             button.Click += OnCandidateClicked;
-            button.PointerMoved += OnCandidatePointerMoved;
             Rows.Children.Add(button);
         }
         Footer.Visibility = total > candidates.Count && focused >= 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -82,15 +76,4 @@ public sealed partial class CandidatePanel : UserControl
     {
         if (sender is Button { Tag: int id }) CandidateSelected?.Invoke(id);
     }
-
-    void OnCandidatePointerMoved(object sender, PointerRoutedEventArgs e)
-    {
-        if (!GetCursorPos(out ScreenPoint point) || (point.X == _lastPointer.X && point.Y == _lastPointer.Y)) return;
-        _lastPointer = point;
-        if (sender is Button { Tag: int id }) CandidateHighlighted?.Invoke(id);
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    struct ScreenPoint { public int X; public int Y; }
-    [DllImport("user32.dll")] static extern bool GetCursorPos(out ScreenPoint point);
 }
