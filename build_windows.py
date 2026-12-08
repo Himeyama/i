@@ -49,6 +49,7 @@ with tempfile.TemporaryDirectory(prefix="mozc-winui-publish-") as temp:
     with zipfile.ZipFile(payload, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
         for path in files:
             archive.write(path, path.relative_to(publish).as_posix())
+        archive.write(root / "mozc" / "LICENSE", "Mozc-LICENSE.txt")
 
 bazel_command = [str(bazel), "build", "package", "--config", "release_build",
                  "--platforms=//:windows-x86_64"]
